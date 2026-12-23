@@ -112,11 +112,15 @@ CONF="$HOME/.config/using-harnesses/models.conf"
 
 # --- config file
 run "$R" --print-config
-check "config: missing file gives defaults" '[ $RC -eq 0 ] && grep -q "^CODEX_MODEL=gpt-6.1-sol	(default)" <<<"$OUT" && grep -q "^CLAUDE_EFFORTS=medium	(default)" <<<"$OUT"'
+check "config: missing file gives default efforts and names the missing models" '[ $RC -eq 0 ] && grep -qx "# CODEX_MODEL is not set" <<<"$OUT" && grep -qx "# CLAUDE_MODEL is not set" <<<"$OUT" && grep -q "^CLAUDE_EFFORTS=medium	(default)" <<<"$OUT"'
+for b in codex claude; do
+  run "$R" $b "$B" "$A"
+  check "config: $b without a configured model stops with exit 2, reviewer not called" '[ $RC -eq 2 ] && ! called && grep -q "${b^^}_MODEL is not set" "$T/stderr"'
+done
 mkdir -p "$(dirname "$CONF")"
 printf '# mine\n\nCODEX_MODEL=gpt-x.1\r\nCODEX_EFFORTS=high,low\nCLAUDE_EFFORTS=medium,high\n' > "$CONF"
 run "$R" --print-config
-check "config: file values with source, CRLF and comments tolerated" '[ $RC -eq 0 ] && grep -q "^CODEX_MODEL=gpt-x.1	(file)" <<<"$OUT" && grep -q "^CLAUDE_EFFORTS=medium,high	(file)" <<<"$OUT" && grep -q "^CLAUDE_MODEL=claude-opus-5-5	(default)" <<<"$OUT"'
+check "config: file values with source, CRLF and comments tolerated" '[ $RC -eq 0 ] && grep -q "^CODEX_MODEL=gpt-x.1	(file)" <<<"$OUT" && grep -q "^CLAUDE_EFFORTS=medium,high	(file)" <<<"$OUT" && grep -qx "# CLAUDE_MODEL is not set" <<<"$OUT"'
 run "$R" codex "$B" "$A"
 check "config: model and first effort reach codex" '[ $RC -eq 0 ] && [ "$(after -m)" = gpt-x.1 ] && arg model_reasoning_effort=high'
 run "$R" codex --effort medium "$B" "$A"
@@ -134,16 +138,17 @@ check "config: NUL byte refused with exit 2, reviewer not called" '[ $RC -eq 2 ]
 run "$R" --get CODEX_MODEL; check "config: NUL byte refused by --get with exit 2" '[ $RC -eq 2 ] && [ -z "$OUT" ]'
 run "$PY" "$SKILL/scripts/models_conf.py" --get CODEX_MODEL
 check "models_conf.py: NUL byte refused with exit 2" '[ $RC -eq 2 ] && [ -z "$OUT" ] && grep -q "NUL byte" "$T/stderr"'
-rm "$CONF"; mkdir -p "$T/xdg/using-harnesses"; printf 'CLAUDE_MODEL=opus-y\n' > "$T/xdg/using-harnesses/models.conf"
+rm "$CONF"; mkdir -p "$T/xdg/using-harnesses"; printf 'CLAUDE_MODEL=claude-y\n' > "$T/xdg/using-harnesses/models.conf"
 XDG_CONFIG_HOME="$T/xdg" run "$R" claude "$B" "$A"
-check "config: XDG_CONFIG_HOME honoured" '[ $RC -eq 0 ] && [ "$(after --model)" = opus-y ]'
+check "config: XDG_CONFIG_HOME honoured" '[ $RC -eq 0 ] && [ "$(after --model)" = claude-y ]'
 
 # --- happy paths, argv shape, payload
+printf 'CODEX_MODEL=gpt-x.1\nCLAUDE_MODEL=claude-z.1\n' > "$CONF"
 run "$R" codex "$B" "$A"
 check "codex new: exit 0, answer and session id" '[ $RC -eq 0 ] && [ -s "$DIR/out.md" ] && grep -qx "$CID" "$DIR/session"'
 check "codex new: no tools (shell, exec, image, apps, plugins, browsers), no web search" '( for f in shell_tool unified_exec view_image apps plugins browser_use computer_use in_app_browser; do grep -A1 -x -- --disable "$FAKE_LOG/argv" | grep -qx "$f" || exit 1; done ) && arg "web_search=\"disabled\""'
 check "codex new: read-only, rules/config ignored, memories off" 'arg -s && [ "$(after -s)" = read-only ] && arg --ignore-rules && arg --ignore-user-config && [ "$(after --disable)" = memories ] && ! arg --ephemeral'
-check "codex new: default model and effort" '[ "$(after -m)" = gpt-6.1-sol ] && arg model_reasoning_effort=high'
+check "codex new: configured model, default effort" '[ "$(after -m)" = gpt-x.1 ] && arg model_reasoning_effort=high'
 check "codex new: reviewer home is ~/.codex-review" 'same_path "$(cat $FAKE_LOG/codex_home)" "$CH"'
 check "codex new: HOME is the empty cwd, so ~/.agents/skills is out of reach" 'same_path "$(cat $FAKE_LOG/home)" "$(cat $FAKE_LOG/cwd)"'
 check "codex new: cwd empty and outside git" '[ "$(cat $FAKE_LOG/cwdcount)" = 0 ] && ! git -C "$(cat $FAKE_LOG/cwd)" rev-parse 2>/dev/null'
@@ -177,9 +182,10 @@ check "codex resume: still no shell" 'grep -A1 -x -- --disable "$FAKE_LOG/argv" 
 check "codex resume: exec resume <id>, sandbox via -c, memories off" '[ $RC -eq 0 ] && [ "$(sed -n 1,2p $FAKE_LOG/argv | tr "\n" " ")" = "exec resume " ] && arg "$CID" && arg "sandbox_mode=\"read-only\"" && [ "$(after --disable)" = memories ] && arg --ignore-rules && arg --ignore-user-config'
 check "codex resume: neutral cwd and reviewer home" 'same_path "$(cat $FAKE_LOG/home)" "$(cat $FAKE_LOG/cwd)" && [ "$(cat $FAKE_LOG/cwdcount)" = 0 ] && same_path "$(cat $FAKE_LOG/codex_home)" "$CH"'
 
+mkdir -p "$T/x2/using-harnesses"; cp "$CONF" "$T/x2/using-harnesses/"
 CLAUDE_CONFIG_DIR="$T/other" XDG_CONFIG_HOME="$T/x2" XDG_DATA_HOME="$T/x3" run "$R" claude "$B" "$A"
 check "claude new: exit 0, answer and session" '[ $RC -eq 0 ] && tail -n1 "$DIR/out.md" | grep -qx "===REVIEW COMPLETE===" && grep -qx "$LID" "$DIR/session"'
-check "claude new: safe-mode, no tools, json, persistence kept, default model" 'arg --safe-mode && [ "$(after --setting-sources)" = project ] && [ "$(after --tools)" = "" ] && arg json && ! arg --no-session-persistence && ! arg --resume && [ "$(after --model)" = claude-opus-5-5 ] && [ "$(after --effort)" = medium ]'
+check "claude new: safe-mode, no tools, json, persistence kept, configured model" 'arg --safe-mode && [ "$(after --setting-sources)" = project ] && [ "$(after --tools)" = "" ] && arg json && ! arg --no-session-persistence && ! arg --resume && [ "$(after --model)" = claude-z.1 ] && [ "$(after --effort)" = medium ]'
 check "claude new: fixed cwd outside git" 'same_path "$(cat $FAKE_LOG/cwd)" "$(cd $HOME/.cache/using-harnesses/claude-review && pwd -P)"'
 check "claude new: store-moving variables unset" '! grep -qE "^(CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME)=" "$FAKE_LOG/env"'
 run "$R" claude --resume "$LID" "$B" "$A"

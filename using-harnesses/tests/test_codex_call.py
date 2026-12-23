@@ -48,10 +48,30 @@ def events(*kinds, thread="t-1", answer=True):
 
 class CodexCallTests(unittest.TestCase):
     def test_explicit_model_selection_has_no_operator_allowlist(self):
-        for model in ("gpt-6-sol", "gpt-6-astra", "vendor/custom-model"):
+        for model in ("gpt-x.1", "vendor/custom-model"):
             with self.subTest(model=model), mock.patch.object(cc, "start", return_value=0) as start:
                 self.assertEqual(cc.main(["new", "--model", model, "-"]), 0)
                 self.assertEqual(start.call_args.args[0].model, model)
+
+    def test_an_omitted_model_comes_from_models_conf_on_new_and_resume(self):
+        for argv in (["new", "-"], ["resume", "t-9", "--allow-resume", "-"]):
+            with self.subTest(argv=argv), mock.patch.object(cc, "start", return_value=0) as start:
+                self.assertEqual(cc.main(argv), 0)
+                self.assertEqual(start.call_args.args[0].model, "gpt-x.1")
+
+    def test_environment_override_wins_over_models_conf_and_the_flag_over_both(self):
+        with mock.patch.object(cc, "MODEL", "gpt-env"):
+            self.assertEqual(cc.resolve_model(None), "gpt-env")
+            self.assertEqual(cc.resolve_model("gpt-y.2"), "gpt-y.2")
+
+    def test_without_a_configured_model_only_a_named_one_runs(self):
+        self.conf.unlink()
+        err = io.StringIO()
+        with mock.patch.object(cc, "start", return_value=0) as start, redirect_stderr(err):
+            self.assertEqual(cc.main(["new", "-"]), 2)
+        start.assert_not_called()
+        self.assertIn("CODEX_MODEL is not set", err.getvalue())
+        self.assertEqual(cc.resolve_model("gpt-y.2"), "gpt-y.2")
 
     def test_legacy_on_request_flag_remains_accepted(self):
         with mock.patch.object(cc, "start", return_value=0):
@@ -65,6 +85,13 @@ class CodexCallTests(unittest.TestCase):
         for home in (cc.WORKER_HOME, cc.USER_HOME):
             home.mkdir()
             (home / "auth.json").write_text("{}", encoding="utf-8")
+        self.conf = Path(self.homes.name) / "xdg/using-harnesses/models.conf"  # never the machine's own file
+        self.conf.parent.mkdir(parents=True)
+        self.conf.write_text("CODEX_MODEL=gpt-x.1\n", encoding="utf-8")
+        for patch in (mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.conf.parents[1])}),
+                      mock.patch.object(cc, "MODEL", None)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.prompt = cc.ROOT / "p.md"
         self.prompt.write_text("review this", encoding="utf-8")
 
@@ -73,7 +100,7 @@ class CodexCallTests(unittest.TestCase):
         self.homes.cleanup()
 
     def args(self, **kw):
-        base = dict(prompt=str(self.prompt), label="t", model="gpt-6.1-sol", effort="medium",
+        base = dict(prompt=str(self.prompt), label="t", model="gpt-y.2", effort="medium",
                     sandbox="read-only", detach=False, cwd=None)
         return argparse.Namespace(**(base | kw))
 
@@ -100,7 +127,7 @@ class CodexCallTests(unittest.TestCase):
         call, meta = self.call(cwd=self.tmp.name)
         cmd = self.calls[0]
         self.assertEqual(cmd[:4], ["/usr/bin/codex", "exec", "-C", str(Path(self.tmp.name).resolve())])
-        for pin in (["-s", "read-only"], ["-m", "gpt-6.1-sol"], ["-c", "features.hooks=false"],
+        for pin in (["-s", "read-only"], ["-m", "gpt-y.2"], ["-c", "features.hooks=false"],
                     ["-c", "model_reasoning_effort=medium"]):
             self.assertIn(pin, [cmd[i:i + 2] for i in range(len(cmd) - 1)])
         self.assertIn("--json", cmd)
@@ -185,7 +212,7 @@ class CodexCallTests(unittest.TestCase):
         _, meta = self.call(parent="t-9", stream=events("turn.completed", thread="t-9"))
         cmd = self.calls[0]
         self.assertEqual(cmd[1:4], ["exec", "resume", "t-9"])
-        self.assertIn("gpt-6.1-sol", cmd)
+        self.assertIn("gpt-y.2", cmd)
         self.assertIn("sandbox_mode=read-only", cmd)
         for forbidden in ("-s", "-C", "--add-dir", "--color", "--ephemeral"):
             self.assertNotIn(forbidden, cmd)

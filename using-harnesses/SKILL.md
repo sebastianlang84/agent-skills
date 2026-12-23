@@ -7,7 +7,8 @@ description: Run headless Codex or Claude Code for cross-vendor reviews, scoped 
 
 Requires Python 3.9+ and the selected CLI, installed and authenticated. Run from the collection
 root below, or replace paths with your installed skill paths. Choose a reviewer from a different
-vendor when independent review is the goal. Configure model and effort defaults for your account.
+vendor when independent review is the goal. This skill ships no model: set yours
+once, see [Configuration and state](#configuration-and-state).
 
 ## Review
 
@@ -78,9 +79,11 @@ short handoff often fits a new task better. Usage and step summaries accompany t
 ## Configuration and state
 
 Copy [models.conf.example](references/models.conf.example) to
-`${XDG_CONFIG_HOME:-$HOME/.config}/using-harnesses/models.conf` for review model and effort defaults.
+`${XDG_CONFIG_HOME:-$HOME/.config}/using-harnesses/models.conf` and enter the models of this machine;
+a call that needs a missing one stops with exit 2. It is the only file that names a model.
 It is parsed as data, never executed. Inspect with `python3 using-harnesses/scripts/review.py --print-config`.
-Workers use `CODEX_CALL_MODEL` / `CODEX_CALL_EFFORT`, or `--model` / `--effort` per call.
+Workers take `CODEX_MODEL` from it too; `CODEX_CALL_MODEL` / `CODEX_CALL_EFFORT` or `--model` /
+`--effort` override per environment or per call.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |

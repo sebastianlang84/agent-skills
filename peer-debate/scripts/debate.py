@@ -17,16 +17,17 @@ wherever those differ.
 Configuration, all optional, all environment variables:
 
     PEER_DEBATE_ROOT         where run directories are created   (default ~/.agents/state/peer-debates)
-    PEER_DEBATE_MODEL        model both sides run                 (default agy:gemini-3.8-flash-medium)
+    PEER_DEBATE_MODEL        model both sides run                 (default: see below)
     PEER_DEBATE_MODEL_A/_B   model for one side, overrides PEER_DEBATE_MODEL
     PEER_DEBATE_EFFORT       reasoning effort both sides run      (default medium)
     PEER_DEBATE_EFFORT_A/_B  effort for one side
     PEER_DEBATE_TIMEOUT      seconds per turn                     (default 3600)
 
 A model is `<cli>:<id>` with cli `agy`, `codex` or `claude`; a bare id means agy. Sides may differ:
-`PEER_DEBATE_MODEL_A=agy:gemini-3.8-flash-medium PEER_DEBATE_MODEL_B=codex:gpt-5.6-terra` puts
-Gemini against a Codex model. What each side runs is fixed at `init` in `sides.json` and cannot
-drift between rounds through the environment.
+`PEER_DEBATE_MODEL_A=agy:<id> PEER_DEBATE_MODEL_B=codex:<id>` puts Gemini against a Codex model.
+No model id is built in: a side without a variable runs this machine's Claude (A) or Codex (B) model
+from using-harnesses' models.conf, and a missing entry there stops the run. What each side runs is
+fixed at `init` in `sides.json` and cannot drift between rounds through the environment.
 """
 from __future__ import annotations
 
@@ -51,7 +52,9 @@ HOME = Path.home()
 ROOT = Path(os.environ.get("PEER_DEBATE_ROOT", HOME / ".agents/state/peer-debates"))
 # Preserve lookup of existing runs in the legacy location.
 LEGACY_ROOT = None if "PEER_DEBATE_ROOT" in os.environ else HOME / "peer-debates"
-MODEL = os.environ.get("PEER_DEBATE_MODEL", "agy:gemini-3.8-flash-medium")
+# A side without a PEER_DEBATE_MODEL variable: Claude proposes, Codex refutes, models from models.conf.
+DEFAULT_BACKENDS = {"A": "claude", "B": "codex"}
+MODELS_CONF = Path(__file__).resolve().parents[2] / "using-harnesses/scripts/models_conf.py"
 EFFORT = os.environ.get("PEER_DEBATE_EFFORT", "medium")
 TURN_TIMEOUT = int(os.environ.get("PEER_DEBATE_TIMEOUT", "3600"))
 CLIS = ("agy", "codex", "claude")
@@ -85,7 +88,7 @@ class Failed(Exception):
 
 
 def parse_model(spec: str) -> tuple[str, str]:
-    """`agy:gemini-3.8-flash-high` -> ("agy", "gemini-3.8-flash-high"); a bare id is agy."""
+    """`codex:<id>` -> ("codex", "<id>"); a bare id is agy."""
     spec = spec.strip()
     cli, sep, model = spec.partition(":")
     if not sep:
@@ -97,11 +100,22 @@ def parse_model(spec: str) -> tuple[str, str]:
     return cli, model
 
 
+def configured_model(backend: str) -> str:
+    """This machine's model of one backend from models.conf, through its one parser."""
+    p = subprocess.run([sys.executable, str(MODELS_CONF), "--get", f"{backend.upper()}_MODEL"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode:
+        raise Failed(f"no model for {backend}: {p.stderr.strip()}; or set PEER_DEBATE_MODEL")
+    return p.stdout.strip()
+
+
 def sides_from_env() -> dict[str, dict[str, str]]:
-    """What each side runs, from the environment: per-side variables win over the shared one."""
+    """What each side runs, from the environment: per-side variables win over the shared one, that over models.conf."""
     out = {}
     for side in ("A", "B"):
-        cli, model = parse_model(os.environ.get(f"PEER_DEBATE_MODEL_{side}", MODEL))
+        spec = os.environ.get(f"PEER_DEBATE_MODEL_{side}") or os.environ.get("PEER_DEBATE_MODEL")
+        backend = DEFAULT_BACKENDS[side]
+        cli, model = parse_model(spec) if spec else (backend, configured_model(backend))
         out[side] = {"cli": cli, "model": model,
                      "effort": os.environ.get(f"PEER_DEBATE_EFFORT_{side}", EFFORT)}
         validate_selection(out[side], side)

@@ -36,7 +36,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-MODEL = os.environ.get("CODEX_CALL_MODEL", "gpt-6.1-sol")
+#: Overrides CODEX_MODEL of models.conf for one environment; no model id is built in.
+MODEL = os.environ.get("CODEX_CALL_MODEL")
 EFFORT = os.environ.get("CODEX_CALL_EFFORT", "medium")
 ROOT = Path(os.environ.get("CODEX_CALL_ROOT", Path.home() / ".agents/state/codex-call"))
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
@@ -62,6 +63,20 @@ WINDOWS = os.name == "nt"
 
 class Failed(Exception):
     pass
+
+
+def resolve_model(model: str | None) -> str:
+    """The model of a call: --model, else CODEX_CALL_MODEL, else CODEX_MODEL of this machine's models.conf."""
+    if model or MODEL:
+        return model or MODEL
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import models_conf  # late: a caller that names a model works without the file
+    try:
+        return models_conf.need(models_conf.load()[0], "CODEX_MODEL")
+    except models_conf.ConfigError as exc:
+        raise Failed(str(exc)) from exc
 
 
 def now() -> str:
@@ -642,7 +657,8 @@ def selftest() -> int:
     """Prove the path the callers rely on: new, an immediate resume (the hook-lock case), and a
     read-only sandbox that survives the resume."""
     number = str(random.randint(1000, 9999))
-    base = dict(label="selftest", model=MODEL, effort="low", sandbox="read-only", detach=False, cwd=None)
+    model = resolve_model(None)
+    base = dict(label="selftest", model=model, effort="low", sandbox="read-only", detach=False, cwd=None)
 
     def ask(parent, text):
         prompt = ROOT / "selftest-prompt.md"
@@ -683,10 +699,10 @@ def selftest() -> int:
     if target.exists():
         print(f"SELFTEST FAILED at sandbox: resume ran writable, {target} was written", file=sys.stderr)
         return 1
-    record = {"verified": now(), "codex_version": meta.get("codex_version"), "model": MODEL,
+    record = {"verified": now(), "codex_version": meta.get("codex_version"), "model": model,
               "thread_id": thread}
     (ROOT / "selftest.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    print(f"selftest ok: {record['codex_version']}, {MODEL}, new + resume + read-only sandbox")
+    print(f"selftest ok: {record['codex_version']}, {model}, new + resume + read-only sandbox")
     return 0
 
 
@@ -696,7 +712,7 @@ def main(argv=None) -> int:
 
     def common(sp):
         sp.add_argument("--label", default="call")
-        sp.add_argument("--model", default=MODEL)
+        sp.add_argument("--model", help="default: CODEX_CALL_MODEL, else CODEX_MODEL of models.conf")
         sp.add_argument("--effort", default=EFFORT)
         sp.add_argument("--sandbox", default="read-only")
         sp.add_argument("--search", action="store_true", help="give Codex its native web search")
@@ -732,6 +748,8 @@ def main(argv=None) -> int:
 
     args = p.parse_args(argv)
     try:
+        if args.cmd in ("new", "resume"):
+            args.model = resolve_model(args.model)
         if args.cmd == "new":
             return start(args, None)
         if args.cmd == "resume":

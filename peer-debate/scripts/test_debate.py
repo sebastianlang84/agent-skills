@@ -51,6 +51,11 @@ class DebateTests(unittest.TestCase):
         self.run = debate.ROOT / "2026-08-31-test"
         self.run.mkdir()
         (self.run / "transcript.md").write_text("# test\n", encoding="utf-8")
+        self.conf = Path(self.tmp.name) / "xdg/using-harnesses/models.conf"  # never the machine's own file
+        env = mock.patch.dict(debate.os.environ, {"XDG_CONFIG_HOME": str(self.conf.parents[1]),
+                                                  "PEER_DEBATE_MODEL": "agy:gemini-x-flash-medium"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -77,14 +82,30 @@ class DebateTests(unittest.TestCase):
         self.assertEqual(debate.rundir("2026-09-02-old-topic"), legacy / "2026-09-02-old-topic")
         self.assertEqual(debate.rundir("test"), self.run)
 
-    def test_default_selection_uses_medium(self):
-        with mock.patch.dict(debate.os.environ, {}, clear=True):
-            self.assertEqual(debate.sides_from_env()["A"], {
-                "cli": "agy", "model": "gemini-3.8-flash-medium", "effort": "medium"})
+    def test_default_is_the_machines_claude_against_its_codex_at_medium(self):
+        self.conf.parent.mkdir(parents=True)
+        self.conf.write_text("CLAUDE_MODEL=claude-z.1\nCODEX_MODEL=gpt-x.1\n", encoding="utf-8")
+        del debate.os.environ["PEER_DEBATE_MODEL"]
+        self.assertEqual(debate.sides_from_env(), {
+            "A": {"cli": "claude", "model": "claude-z.1", "effort": "medium"},
+            "B": {"cli": "codex", "model": "gpt-x.1", "effort": "medium"}})
+
+    def test_shared_model_replaces_both_defaults_and_per_side_wins(self):
+        shared = {"cli": "agy", "model": "gemini-x-flash-medium", "effort": "medium"}
+        self.assertEqual(debate.sides_from_env(), {"A": shared, "B": shared})
+        with mock.patch.dict(debate.os.environ, {"PEER_DEBATE_MODEL_B": "codex:gpt-y.2"}):
+            sides = debate.sides_from_env()
+        self.assertEqual((sides["A"]["cli"], sides["A"]["model"]), ("agy", "gemini-x-flash-medium"))
+        self.assertEqual((sides["B"]["cli"], sides["B"]["model"]), ("codex", "gpt-y.2"))
+
+    def test_without_a_configured_model_the_run_stops_and_names_the_line(self):
+        del debate.os.environ["PEER_DEBATE_MODEL"]
+        with self.assertRaisesRegex(debate.Failed, "CLAUDE_MODEL is not set.*PEER_DEBATE_MODEL"):
+            debate.sides_from_env()
 
     @mock.patch.object(debate.subprocess, "run")
     def test_check_rejects_model_effort_conflict_before_probing(self, run):
-        env = {"PEER_DEBATE_MODEL_A": "agy:gemini-3.8-flash-high",
+        env = {"PEER_DEBATE_MODEL_A": "agy:gemini-x-flash-high",
                "PEER_DEBATE_EFFORT_A": "medium"}
         with mock.patch.dict(debate.os.environ, env):
             with self.assertRaisesRegex(debate.Failed, "side A.*conflicts.*medium"):
@@ -97,7 +118,7 @@ class DebateTests(unittest.TestCase):
         question = debate.ROOT / "question.md"
         question.write_text("Question", encoding="utf-8")
         before = set(debate.ROOT.iterdir())
-        env = {"PEER_DEBATE_MODEL_B": "agy:gemini-3.8-flash-high",
+        env = {"PEER_DEBATE_MODEL_B": "agy:gemini-x-flash-high",
                "PEER_DEBATE_EFFORT_B": "medium"}
         with mock.patch.dict(debate.os.environ, env):
             with self.assertRaisesRegex(debate.Failed, "side B.*conflicts"):
@@ -149,7 +170,7 @@ class DebateTests(unittest.TestCase):
         add_dir = argv.index("--add-dir")
         self.assertEqual(Path(argv[add_dir + 1]), self.run / "A")
         transcript = (self.run / "transcript.md").read_text(encoding="utf-8")
-        self.assertIn("cli=agy model=gemini-3.8-flash-medium effort=medium", transcript)
+        self.assertIn("cli=agy model=gemini-x-flash-medium effort=medium", transcript)
         self.assertIn("total=120 cumulative-for-this-side", transcript)
 
     @mock.patch.object(debate.shutil, "which", return_value="/usr/bin/agy")
@@ -199,10 +220,10 @@ class DebateTests(unittest.TestCase):
         return "\n".join(json.dumps(e) for e in events) + "\n"
 
     def test_parse_model_defaults_to_agy_and_rejects_unknown_cli(self):
-        self.assertEqual(debate.parse_model("gemini-3.8-flash-high"),
-                         ("agy", "gemini-3.8-flash-high"))
-        self.assertEqual(debate.parse_model("codex:gpt-5.6-terra"), ("codex", "gpt-5.6-terra"))
-        self.assertEqual(debate.parse_model("claude:claude-opus-5-5"), ("claude", "claude-opus-5-5"))
+        self.assertEqual(debate.parse_model("gemini-x-flash-high"),
+                         ("agy", "gemini-x-flash-high"))
+        self.assertEqual(debate.parse_model("codex:gpt-x.1"), ("codex", "gpt-x.1"))
+        self.assertEqual(debate.parse_model("claude:claude-z.1"), ("claude", "claude-z.1"))
         with self.assertRaisesRegex(debate.Failed, "unknown cli"):
             debate.parse_model("pi:glm")
         with self.assertRaisesRegex(debate.Failed, "no model id"):
@@ -219,15 +240,15 @@ class DebateTests(unittest.TestCase):
         stdout = "\n".join(json.dumps(e) for e in [
             {"type": "thread.started", "thread_id": "t"},
             {"type": "turn.started"},
-            {"type": "error", "message": "The 'gpt-5.4-terra' model is not supported"},
-            {"type": "turn.failed", "error": {"message": "The 'gpt-5.4-terra' model is not supported"}},
+            {"type": "error", "message": "The 'gpt-x.0' model is not supported"},
+            {"type": "turn.failed", "error": {"message": "The 'gpt-x.0' model is not supported"}},
         ])
         with self.assertRaisesRegex(debate.Failed, "(?s)empty reply.*not supported"):
             debate.parse_codex_result(stdout, "", "B")
 
-    def _sides(self, b="codex:gpt-5.6-terra"):
+    def _sides(self, b="codex:gpt-x.1"):
         (self.run / "sides.json").write_text(json.dumps({
-            "A": {"cli": "agy", "model": "gemini-3.8-flash-high", "effort": "high"},
+            "A": {"cli": "agy", "model": "gemini-x-flash-high", "effort": "high"},
             "B": {"cli": "codex", "model": b.split(":", 1)[1], "effort": "low"},
         }), encoding="utf-8")
 
@@ -252,7 +273,7 @@ class DebateTests(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(Path(argv[1]), debate.CODEX_CALL)
         self.assertEqual(argv[2], "new")
-        self.assertEqual(argv[argv.index("--model") + 1], "gpt-5.6-terra")
+        self.assertEqual(argv[argv.index("--model") + 1], "gpt-x.1")
         self.assertEqual(argv[argv.index("--effort") + 1], "low")
         self.assertEqual(argv[argv.index("--sandbox") + 1], "danger-full-access")
         self.assertIn("--search", argv)
@@ -261,7 +282,7 @@ class DebateTests(unittest.TestCase):
         self.assertEqual((self.run / "conversation-B.txt").read_text(encoding="utf-8"),
                          "01a0-thread\n")
         transcript = (self.run / "transcript.md").read_text(encoding="utf-8")
-        self.assertIn("cli=codex model=gpt-5.6-terra effort=low", transcript)
+        self.assertIn("cli=codex model=gpt-x.1 effort=low", transcript)
         self.assertIn("in=22900 cached=11008", transcript)
 
     @mock.patch.object(debate.shutil, "which", return_value="/usr/bin/codex")
@@ -275,7 +296,7 @@ class DebateTests(unittest.TestCase):
 
         argv = run.call_args.args[0]
         self.assertEqual(argv[2:4], ["resume", "01a0-thread"])
-        self.assertEqual(argv[argv.index("--model") + 1], "gpt-5.6-terra")
+        self.assertEqual(argv[argv.index("--model") + 1], "gpt-x.1")
         self.assertIn("--search", argv)
 
     @mock.patch.object(debate.shutil, "which", return_value="/usr/bin/codex")
@@ -295,7 +316,7 @@ class DebateTests(unittest.TestCase):
         with mock.patch.dict(debate.os.environ, {"PEER_DEBATE_MODEL_A": "codex:other"}):
             debate.turn(self.run.name, "A", "question")
         argv = run.call_args.args[0]
-        self.assertEqual(argv[argv.index("--model") + 1], "gemini-3.8-flash-high")
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-x-flash-high")
 
 
     @staticmethod
@@ -312,8 +333,8 @@ class DebateTests(unittest.TestCase):
 
     def _claude_sides(self):
         (self.run / "sides.json").write_text(json.dumps({
-            "A": {"cli": "claude", "model": "claude-opus-5-5", "effort": "medium"},
-            "B": {"cli": "codex", "model": "gpt-6.1-sol", "effort": "medium"},
+            "A": {"cli": "claude", "model": "claude-z.1", "effort": "medium"},
+            "B": {"cli": "codex", "model": "gpt-y.2", "effort": "medium"},
         }), encoding="utf-8")
 
     def test_parse_claude_reads_list_and_object_forms(self):
@@ -346,14 +367,14 @@ class DebateTests(unittest.TestCase):
         which.assert_called_with("claude")
         argv = run.call_args.args[0]
         self.assertEqual(argv[1], "-p")
-        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-5")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-z.1")
         self.assertEqual(argv[argv.index("--effort") + 1], "medium")
         self.assertEqual(argv[argv.index("--output-format") + 1], "json")
         self.assertIn("--dangerously-skip-permissions", argv)
         self.assertNotIn("--resume", argv)
         self.assertEqual(run.call_args.args[1], self.run / "A")
         self.assertEqual((self.run / "conversation-A.txt").read_text(encoding="utf-8"), "sess-a\n")
-        self.assertIn("cli=claude model=claude-opus-5-5", (self.run / "transcript.md").read_text())
+        self.assertIn("cli=claude model=claude-z.1", (self.run / "transcript.md").read_text())
 
         debate.turn(self.run.name, "A", "reply")
         argv = run.call_args.args[0]

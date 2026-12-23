@@ -510,7 +510,11 @@ def start(argv: list[str]) -> int:
     if len(args) < 2:
         usage()
     conf, b = conf_values(), backend.upper()
-    model, efforts = conf[f"{b}_MODEL"], conf[f"{b}_EFFORTS"]
+    try:
+        model, efforts = models_conf.need(conf, f"{b}_MODEL"), conf[f"{b}_EFFORTS"]
+    except models_conf.ConfigError as exc:
+        print(f"models_conf.py: {exc}", file=sys.stderr)
+        raise Exit(2)
     effort = effort or efforts.split(",")[0]
     if effort not in efforts.split(","):
         die(f"effort {effort} not allowed for {backend} (allowed: {efforts})")

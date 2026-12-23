@@ -73,7 +73,10 @@ Python 3.9+ (standard library only at runtime). Git is needed for Git and worktr
 Provider calls require the selected authenticated Codex CLI or Claude Code; `peer-debate` also
 supports `agy` for Gemini. Model access and CLI flag support depend on your installed versions.
 
-From the clone, a contained review can be started as follows:
+The skills ship no model id. Enter the models of your account once, see
+[Configuration](#configuration); a call without one stops and names the missing line.
+
+From the clone, a contained review can then be started as follows:
 
 ```bash
 # One-time Codex reviewer/worker login; keep it separate from your normal Codex home.
@@ -100,8 +103,8 @@ Other entry points:
 python3 using-harnesses/scripts/codex_call.py new --cwd /path/to/repo /path/to/job.md
 # Diagnose one recorded session; prepare the linked doctor brief first.
 bash call-doctor/scripts/doctor.sh --session /path/to/transcript.jsonl /path/to/doctor-brief.md
-# Check debate setup with a Codex selection; init/round make live calls.
-PEER_DEBATE_MODEL=codex:gpt-6.1-sol python3 peer-debate/scripts/debate.py check
+# Check debate setup (default: your Claude model against your Codex model); init/round make live calls.
+python3 peer-debate/scripts/debate.py check
 ```
 
 The [doctor brief](call-doctor/references/brief.md),
@@ -112,7 +115,7 @@ copying a skill does not register a hook or change your agent's global instructi
 
 ## Configuration
 
-Review defaults live in
+Models and review efforts live in one file,
 `${XDG_CONFIG_HOME:-$HOME/.config}/using-harnesses/models.conf`:
 
 ```bash
@@ -120,12 +123,13 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/using-harnesses"
 # Copy the example only if you have not already configured this file.
 cp -n using-harnesses/references/models.conf.example \
   "${XDG_CONFIG_HOME:-$HOME/.config}/using-harnesses/models.conf"
+# Replace the <...> placeholders with your model ids, then check:
 python3 using-harnesses/scripts/review.py --print-config
 ```
 
-The file is parsed as data. Configure model IDs and accepted effort levels for your account.
-Codex workers use `CODEX_CALL_MODEL` / `CODEX_CALL_EFFORT` or per-call flags. Their login and
-state paths use `CODEX_CALL_HOME`, `CODEX_CALL_USER_HOME` and `CODEX_CALL_ROOT`.
+The file is parsed as data. Reviews, Codex workers, `call-doctor` and `peer-debate` read their models
+from it; there is no built-in fallback. For workers, `CODEX_CALL_MODEL` / `CODEX_CALL_EFFORT` or
+per-call flags override it. Their login and state paths use `CODEX_CALL_HOME`, `CODEX_CALL_USER_HOME` and `CODEX_CALL_ROOT`.
 
 Set `BRAIN_DIR` to your knowledge-base repository (default `$HOME/.agents/brain`). The collection
 supplies a minimal schema, and lint or staleness tools are optional. `BRAIN_LOCK_ROOT` can override

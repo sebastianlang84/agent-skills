@@ -1,9 +1,11 @@
-# Copy to ${XDG_CONFIG_HOME:-~/.config}/using-harnesses/models.conf and keep only the lines you change.
-# KEY=value, one per line, no spaces, no quotes. The file is parsed, never sourced; an unknown key, a
-# bad value stops review.py with exit 2. Model availability depends on your provider account.
+# The models of this machine. Copy to ${XDG_CONFIG_HOME:-~/.config}/using-harnesses/models.conf and
+# replace the <...> placeholders; the skill ships no model id and stops with exit 2 while one is missing.
+# KEY=value, one per line, no spaces, no quotes. The file is parsed, never sourced; an unknown key or a
+# bad value stops every caller with exit 2. Model availability depends on your provider account.
 # Check the result with: python3 scripts/review.py --print-config  (Windows: python)
-# The first effort in a list is the default; --effort may pick any other listed one.
-CODEX_MODEL=gpt-6.1-sol
+# Only one of the two CLIs installed? Delete the lines of the other.
+CODEX_MODEL=<model id for codex -m>
+CLAUDE_MODEL=<model id for claude --model>
+# The first effort in a list is the review default; --effort may pick any other listed one.
 CODEX_EFFORTS=high,medium
-CLAUDE_MODEL=claude-opus-5-5
 CLAUDE_EFFORTS=medium

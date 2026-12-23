@@ -6,7 +6,8 @@ description: Have the other vendor diagnose why an agent session worked badly - 
 # Call the doctor
 
 The doctor is a different vendor from the patient session, at effort `medium`: a Claude Code
-session gets Codex, a Codex session gets Claude Code. Model defaults come from `models.conf`.
+session gets Codex, a Codex session gets Claude Code. The models come from this machine's
+`models.conf`.
 `doctor.sh` reads the vendor from the transcript. It judges from redacted evidence with tools
 disabled through `using-harnesses`' `review.py` and changes nothing. The call runs detached; keep
 working and talking with the user while it runs.

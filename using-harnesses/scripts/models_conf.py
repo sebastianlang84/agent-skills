@@ -8,7 +8,8 @@ The file is ${XDG_CONFIG_HOME:-~/.config}/using-harnesses/models.conf (format:
 ../references/models.conf.example). It is read as bytes and never executed. A NUL byte, bytes that
 are not UTF-8, an unknown key or a bad value stop with exit 2 instead of being skipped, because a
 skipped line silently runs a model the user did not choose.
-review.py calls this file. Python 3.9, stdlib only.
+This skill ships no model id: CODEX_MODEL and CLAUDE_MODEL come from that file alone, and a call that
+needs a missing one stops with exit 2. review.py, codex_call.py and peer-debate read this file. Python 3.9, stdlib only.
 """
 from __future__ import annotations
 
@@ -17,12 +18,8 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULTS = {
-    "CODEX_MODEL": "gpt-6.1-sol",
-    "CODEX_EFFORTS": "high,medium",
-    "CLAUDE_MODEL": "claude-opus-5-5",
-    "CLAUDE_EFFORTS": "medium",
-}
+KEYS = ("CODEX_MODEL", "CODEX_EFFORTS", "CLAUDE_MODEL", "CLAUDE_EFFORTS")
+DEFAULTS = {"CODEX_EFFORTS": "high,medium", "CLAUDE_EFFORTS": "medium"}
 # Levels each harness accepts; an *_EFFORTS list must stay inside them.
 LEVELS = {
     "CODEX": ("low", "medium", "high", "xhigh", "max", "ultra"),
@@ -45,10 +42,12 @@ def conf_path() -> Path:
 
 
 def load(path: Path | None = None) -> tuple[dict[str, str], dict[str, str]]:
-    """Return (values, sources); a missing file gives the defaults with source 'default'."""
+    """Return (values, sources). Only efforts have a default; a model the file does not name is absent."""
     path = path or conf_path()
     values, sources = dict(DEFAULTS), dict.fromkeys(DEFAULTS, "default")
     if not path.is_file():
+        if path.is_symlink():
+            raise ConfigError(f"{path}: link points to a missing file")
         return values, sources
     try:
         raw = path.read_bytes()
@@ -57,7 +56,7 @@ def load(path: Path | None = None) -> tuple[dict[str, str], dict[str, str]]:
     if b"\0" in raw:
         raise ConfigError(f"{path}: contains a NUL byte")
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")  # Windows PowerShell 5.1 writes a BOM
     except UnicodeDecodeError as exc:
         raise ConfigError(f"{path}: not UTF-8 (invalid byte at offset {exc.start})") from exc
     for line in text.split("\n"):
@@ -68,8 +67,10 @@ def load(path: Path | None = None) -> tuple[dict[str, str], dict[str, str]]:
         if not m:
             raise ConfigError(f"{path}: not a KEY=value line: {line}")
         key, value = m.groups()
-        if key not in DEFAULTS:
+        if key not in KEYS:
             raise ConfigError(f"{path}: unknown key {key}")
+        if sources.get(key) == "file":
+            raise ConfigError(f"{path}: {key} is set twice")
         if key.endswith("_EFFORTS"):
             if not _LIST.fullmatch(value):
                 raise ConfigError(f"{path}: {key}: bad list {value}")
@@ -82,6 +83,14 @@ def load(path: Path | None = None) -> tuple[dict[str, str], dict[str, str]]:
     return values, sources
 
 
+def need(values: dict[str, str], key: str) -> str:
+    """The value of `key`, or an error that says how to set it: this skill ships no model."""
+    if key not in values:
+        raise ConfigError(f"{conf_path()}: {key} is not set. Enter the model this machine uses there "
+                          "(template: using-harnesses/references/models.conf.example)")
+    return values[key]
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
@@ -90,13 +99,13 @@ def main(argv: list[str] | None = None) -> int:
             reconfigure(errors="backslashreplace")
     try:
         if len(argv) == 2 and argv[0] == "--get":
-            if argv[1] not in DEFAULTS:
-                raise ConfigError("--get takes one key: " + " ".join(DEFAULTS))
-            print(load()[0][argv[1]])
+            if argv[1] not in KEYS:
+                raise ConfigError("--get takes one key: " + " ".join(KEYS))
+            print(need(load()[0], argv[1]))
         elif argv == ["--print-config"]:
             values, sources = load()
-            for key in DEFAULTS:
-                print(f"{key}={values[key]}\t({sources[key]})")
+            for key in KEYS:
+                print(f"{key}={values[key]}\t({sources[key]})" if key in values else f"# {key} is not set")
             print(f"# file: {conf_path()}")
         else:
             raise ConfigError("usage: models_conf.py --get <KEY> | --print-config")

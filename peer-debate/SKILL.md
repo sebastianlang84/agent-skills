@@ -1,13 +1,14 @@
 ---
 name: peer-debate
-description: Answers an open, contestable question by making two independent model instances — one model on both sides, or two vendors via agy, codex and claude — argue it out under asymmetric roles until they converge or hit a round cap, then adjudicating the result. Use when the user wants a question debated, stress-tested by two agents, worked out by a duo, or says "let two models argue this", "have them discuss until they agree", "peer debate". Not for critiquing a finished artifact or scanning a codebase for defects — one reviewer against an existing document, diff or repo is a review through `using-harnesses`. Not for interrogating the user's own thinking.
+description: Answers an open, contestable question by making two independent model instances — by default the machine's Claude model against its Codex model, or one model on both sides, or any two vendors via agy, codex and claude — argue it out under asymmetric roles until they converge or hit a round cap, then adjudicating the result. Use when the user wants a question debated, stress-tested by two agents, worked out by a duo, or says "let two models argue this", "have them discuss until they agree", "peer debate". Not for critiquing a finished artifact or scanning a codebase for defects — one reviewer against an existing document, diff or repo is a review through `using-harnesses`. Not for interrogating the user's own thinking.
 ---
 
 # Peer debate
 
-Two independent model instances argue one question — by default two instances of one model, or
-one side on `agy` (Gemini), `codex` (GPT) or `claude` (Claude Code) and the other on a
-different one when the user wants two vendors. You are
+Two independent model instances argue one question — by default Claude
+proposes through `claude -p` and Codex refutes, with the models of `using-harnesses`' `models.conf`,
+which this machine must provide. Either side can instead run on `agy` (Gemini), `codex` (GPT) or
+`claude` (Claude Code), or one model can take both sides. You are
 the transport between them and the judge of what they produce. The script moves turns; it decides
 nothing.
 
@@ -29,8 +30,8 @@ Without that the two sides converge on an essay.
 
 ### 2. Select the pair and check it
 
-Name both models, efforts and roles before starting. The default is two independent
-Gemini 3.8 Flash Medium instances, not two vendors. Start at medium; raise effort only
+Name both models, efforts and roles before starting. The default is Claude as proposer (A)
+against Codex as refuter (B), with the models of `models.conf`. Start at medium; raise effort only
 after a concrete need or user instruction. Use the same environment for `check` and `init`.
 For Agy Gemini variants, the model suffix and effort must agree; changing effort alone
 can conflict with the selected model ID. `check` rejects that combination before a run.
@@ -105,13 +106,13 @@ Then take one of three exits, and say which:
 
 ## Configuration
 
-Every value below is an environment variable with a default.
+Every value below is an environment variable. No model id is built in.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PEER_DEBATE_ROOT` | `~/.agents/state/peer-debates` | where run directories are created; existing runs in the legacy `~/peer-debates` location still resolve by name. Point it elsewhere to keep a debate's record beside the thing it is about |
-| `PEER_DEBATE_MODEL` | `agy:gemini-3.8-flash-medium` | model both sides run, as `<cli>:<id>` with cli `agy`, `codex` or `claude`; a bare id means agy. `agy models` lists agy ids |
-| `PEER_DEBATE_MODEL_A`, `PEER_DEBATE_MODEL_B` | unset | model for one side; set both to put two vendors against each other, e.g. `PEER_DEBATE_MODEL_A=agy:gemini-3.8-flash-medium PEER_DEBATE_MODEL_B=codex:gpt-5.6-terra` |
+| `PEER_DEBATE_MODEL` | unset | one model for both sides, replacing both defaults, as `<cli>:<id>` with cli `agy`, `codex` or `claude`; a bare id means agy. `agy models` lists agy ids |
+| `PEER_DEBATE_MODEL_A`, `PEER_DEBATE_MODEL_B` | the Claude and the Codex model of `models.conf` | model for one side; wins over `PEER_DEBATE_MODEL`, e.g. `PEER_DEBATE_MODEL_A=agy:<id>` puts Gemini against Codex |
 | `PEER_DEBATE_EFFORT` | `medium` | reasoning effort for both sides (`PEER_DEBATE_EFFORT_A`/`_B` per side); explicit Agy Gemini model variants must match |
 | `PEER_DEBATE_CODEX_CALL` | Sibling `using-harnesses/scripts/codex_call.py` | Override the Codex worker wrapper path |
 | `PEER_DEBATE_TIMEOUT` | `3600` | seconds per turn; a turn that hits it is killed and reported, not recorded |
